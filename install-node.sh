@@ -1,75 +1,70 @@
 #!/bin/bash
 # =========================================================================
-# 🌀 VORTCOIN NETWORK L1 - AUTOMATED RETAIL MINER INSTALLER
-# Supported Architectures: Linux x86_64, macOS AMD64/ARM64
+# VORTCOIN L1 — Installer (build-from-source)
+# Requires: curl, git, Rust >= 1.70
 # =========================================================================
-
 set -e
 
 echo "================================================================="
-echo "🌀 INITIALIZING VORTCOIN L1 DECENTRALIZED MINER DEPLOYMENT"
+echo "🌀 VORTCOIN L1 MINER INSTALLER"
 echo "================================================================="
 
-# 1. Detect Host Operating System and Architecture Layout
 OS_TYPE="$(uname -s)"
 ARCH_TYPE="$(uname -m)"
-INSTALL_DIR="/usr/local/bin"
 TARGET_DIR="$HOME/.vortcoin"
+INSTALL_DIR="/usr/local/bin"
+REPO_URL="https://github.com/vortcoin/vortcoin.git"
 
-echo "[SYSTEM] Operating System Detected: $OS_TYPE ($ARCH_TYPE)"
+echo "[SYSTEM] $OS_TYPE ($ARCH_TYPE)"
 
-# 2. Establish Local Application Directory Boundaries
+# 1. Ensure Rust
+if ! command -v cargo &> /dev/null; then
+    echo "[RUST] Installing toolchain..."
+    curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
+    # shellcheck disable=SC1091
+    source "$HOME/.cargo/env"
+fi
+
+# 2. Clone & build
 mkdir -p "$TARGET_DIR"
 cd "$TARGET_DIR"
 
-# 3. Create the Sacred Fair Launch Genesis Manifest locally
-cat << 'EOF' > genesis.json
-{
-  "network_name": "vortcoin_pure_decentralization_matrix",
-  "genesis_time": 1787336900,
-  "era": 1,
-  "allocations": {},
-  "protocol_constants": {
-    "max_supply_nano": 36900000000000000,
-    "burn_tax_rate": 0.369
-  }
-}
-EOF
-echo "[CONFIG] Localized genesis.json manifest synchronized successfully."
-
-# 4. Resolve Cloud Binary Compilation Targets
-BINARY_URL="https://github.com/vortcoin/vortcoin.git"
-
-if [ "$OS_TYPE" = "Darwin" ]; then
-    BINARY_URL="https://github.com/vortcoin/vortcoin.git"
-fi
-
-echo "[NETWORK] Fetching compiled high-performance L1 core biner payload..."
-# Download binary natively utilizing curl stream parameters
-if ! curl -L -sSf "$BINARY_URL" -o "vortcoin-cli"; then
-    echo "ERROR: Failed to download compiled toolchain. Ensure network pathways are open."
-    exit 1
-fi
-
-chmod +x vortcoin-cli
-
-# 5. Elevate Installation to Global Binary Execution Directories
-echo "[DEPLOYMENT] Exposing toolchain to localized path environments..."
-if [ -w "$INSTALL_DIR" ]; then
-    cp vortcoin-cli "$INSTALL_DIR/"
+if [ -d "$TARGET_DIR/.git" ]; then
+    echo "[GIT] Pulling latest..."
+    git pull --ff-only
 else
-    sudo cp vortcoin-cli "$INSTALL_DIR/"
+    echo "[GIT] Cloning $REPO_URL ..."
+    rm -rf "$TARGET_DIR/tmp_clone"
+    git clone "$REPO_URL" "$TARGET_DIR/tmp_clone"
+    # Handle nested folder (repo may be vortcoin-main/vortcoin-main)
+    if [ -f "$TARGET_DIR/tmp_clone/Cargo.toml" ]; then
+        cp -r "$TARGET_DIR/tmp_clone/." "$TARGET_DIR/"
+    elif [ -f "$TARGET_DIR/tmp_clone/vortcoin-main/Cargo.toml" ]; then
+        cp -r "$TARGET_DIR/tmp_clone/vortcoin-main/." "$TARGET_DIR/"
+    else
+        echo "ERROR: Cannot find Cargo.toml in cloned repo"; exit 1
+    fi
+    rm -rf "$TARGET_DIR/tmp_clone"
+fi
+
+echo "[CARGO] Building release binary (3-10 min)..."
+cargo build --release
+
+BIN_PATH="$TARGET_DIR/target/release/vortcoin-cli"
+[ -f "$BIN_PATH" ] || { echo "ERROR: Build failed"; exit 1; }
+
+# 3. Install
+if [ -w "$INSTALL_DIR" ]; then
+    cp "$BIN_PATH" "$INSTALL_DIR/vortcoin-cli"
+else
+    sudo cp "$BIN_PATH" "$INSTALL_DIR/vortcoin-cli"
 fi
 
 echo "================================================================="
-echo "VORTCOIN CORE NODE INSTALLATION COMPLETED SUCCESSFULLY!"
+echo "✓ VORTCOIN INSTALLED"
 echo "================================================================="
-echo " Toolchain Location : $INSTALL_DIR/vortcoin-cli"
-echo " Configuration Path : $TARGET_DIR/genesis.json"
-echo "-----------------------------------------------------------------"
-echo " To generate a secure 24-word Quantum-Safe wallet, execute:"
-echo "   -> vortcoin-cli wallet-create"
+echo " CLI : $INSTALL_DIR/vortcoin-cli"
 echo ""
-echo " To launch your intensive PoAV mining loop processing engine, execute:"
-echo "   -> vortcoin-cli node-start --miner-address YOUR_WALLET_ADDRESS"
+echo " Create wallet:  vortcoin-cli wallet-create"
+echo " Start miner  :  vortcoin-cli node-start --miner-address <ADDR> --remote https://rpc.vortcoin.org"
 echo "================================================================="

@@ -3,66 +3,89 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>VORTCOIN Jaringan Layer-1 Core Engine Dashboard</title>
-    <!-- Core Tailwind UI Stylesheet Architecture -->
-    <script src="https://jsdelivr.net"></script>
+    <title>VORTCOIN L1 — Web Miner</title>
+    <script src="https://cdn.tailwindcss.com"></script>
 </head>
-<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col justify-between font-sans selection:bg-emerald-500/30">
+<body class="bg-slate-950 text-slate-100 min-h-screen flex flex-col font-sans selection:bg-emerald-500/30">
 
-    <!-- Top Branding Header Container -->
     <header class="border-b border-slate-900 bg-slate-950/80 backdrop-blur-md sticky top-0 z-50 px-6 py-4">
         <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4">
             <div class="flex items-center gap-3">
-                <div class="h-8 w-8 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center font-black text-slate-950 tracking-tighter text-sm">V</div>
+                <div class="h-8 w-8 rounded-lg bg-gradient-to-tr from-emerald-500 to-teal-400 flex items-center justify-center font-black text-slate-950 text-sm">V</div>
                 <div>
                     <h1 class="text-base font-black tracking-wider uppercase text-slate-200">VORTCOIN Layer-1</h1>
-                    <p class="text-xs text-slate-500 font-mono">Core Ledger Infrastructure Engine</p>
+                    <p class="text-xs text-slate-500 font-mono">Web Miner · PoAV Consensus</p>
                 </div>
             </div>
             <div class="text-center sm:text-right">
-                <span class="text-xs font-semibold tracking-wider text-slate-500 uppercase">Target Cluster Port</span>
-                <p class="text-sm font-bold text-slate-300 font-mono">HTTP 8545 / P2P 3690</p>
+                <span class="text-xs font-semibold tracking-wider text-slate-500 uppercase">RPC Endpoint</span>
+                <p class="text-sm font-bold text-slate-300 font-mono">rpc.vortcoin.org</p>
             </div>
         </div>
     </header>
 
-    <!-- Main Dynamic Metrics Area -->
-    <main class="max-w-4xl mx-auto w-full px-6 py-12 flex-grow flex flex-col justify-center">
-        
-        <!-- Status Display Grid Block -->
-        <div class="bg-slate-900/40 border border-slate-900 rounded-3xl p-8 backdrop-blur-2xl text-center shadow-xl shadow-emerald-950/5">
-            <h2 class="text-xs font-bold tracking-widest text-slate-500 uppercase mb-3">RPC Connection Status</h2>
-            <div id="rpc-status" class="text-2xl font-black text-amber-500 font-mono tracking-wide animate-pulse">
-                Loading Network...
+    <main class="max-w-4xl mx-auto w-full px-6 py-12 flex-grow">
+
+        <!-- Status -->
+        <div class="bg-slate-900/40 border border-slate-900 rounded-3xl p-8 backdrop-blur-2xl text-center shadow-xl">
+            <h2 class="text-xs font-bold tracking-widest text-slate-500 uppercase mb-3">Miner Status</h2>
+            <div id="rpc-status" class="text-2xl font-black text-amber-500 font-mono tracking-wide">
+                INITIALIZING...
             </div>
-            <p class="mt-4 text-sm text-slate-400 max-w-xl mx-auto leading-relaxed">
-                Engineered to fuse the immutable scarcity physics of hard-sound money with the ultra-high throughput efficiency of parallelized monolithic architectures. Driven by the Proof of Adaptive Velocity (PoAV) consensus mechanism.
-            </p>
+            <div class="grid grid-cols-3 gap-4 mt-6 text-center">
+                <div>
+                    <div class="text-xs text-slate-500 uppercase">Blocks Mined</div>
+                    <div id="stats-blocks" class="text-xl font-black text-emerald-400 font-mono">0</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-500 uppercase">Rewards</div>
+                    <div id="stats-rewards" class="text-xl font-black text-emerald-400 font-mono">0.0000</div>
+                </div>
+                <div>
+                    <div class="text-xs text-slate-500 uppercase">Network Height</div>
+                    <div id="net-height" class="text-xl font-black text-slate-300 font-mono">#0</div>
+                </div>
+            </div>
         </div>
 
-        <!-- Live Ledger Activity Tracker Table -->
-        <div class="mt-8 bg-slate-900/30 border border-slate-900/60 rounded-2xl p-6 backdrop-blur-xl">
+        <!-- Wallet + Controls -->
+        <div class="mt-6 bg-slate-900/30 border border-slate-900/60 rounded-2xl p-6">
+            <label class="block text-xs font-bold tracking-wider text-slate-400 uppercase mb-2">Wallet Address</label>
+            <input id="wallet-input" type="text" placeholder="vort_q_..."
+                class="w-full bg-slate-950 border border-slate-800 rounded-lg px-4 py-2 text-sm font-mono text-emerald-400 focus:border-emerald-500 focus:outline-none" />
+            <div class="flex gap-2 mt-3">
+                <button id="btn-start" class="flex-1 bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold py-2 rounded-lg transition">
+                    ▶ START MINING
+                </button>
+                <button id="btn-stop" class="flex-1 bg-rose-500 hover:bg-rose-600 text-white font-bold py-2 rounded-lg transition opacity-50" disabled>
+                    ■ STOP
+                </button>
+            </div>
+        </div>
+
+        <!-- Live Ledger -->
+        <div class="mt-8 bg-slate-900/30 border border-slate-900/60 rounded-2xl p-6">
             <div class="flex items-center justify-between mb-4">
-                <h3 class="text-xs font-bold tracking-wider text-slate-400 uppercase">Live Ledger Activity Tracker</h3>
+                <h3 class="text-xs font-bold tracking-wider text-slate-400 uppercase">Your Mining History</h3>
                 <span class="flex h-2 w-2 relative">
                     <span class="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span class="relative inline-flex rounded-full h-2 w-2 bg-emerald-500"></span>
                 </span>
             </div>
             <div class="overflow-x-auto">
-                <table class="w-full text-left border-collapse">
+                <table class="w-full text-left text-xs font-mono">
                     <thead>
-                        <tr class="border-b border-slate-900 text-[10px] font-bold text-slate-500 uppercase tracking-widest">
-                            <th class="pb-3">Block Height</th>
-                            <th class="pb-3">Metric Payload (PoAV)</th>
-                            <th class="pb-3">Gas Consumed</th>
-                            <th class="pb-3 text-right">Emissions Status</th>
+                        <tr class="border-b border-slate-900 text-[10px] font-bold text-slate-500 uppercase">
+                            <th class="pb-3">Block</th>
+                            <th class="pb-3">Wallet</th>
+                            <th class="pb-3">Status</th>
+                            <th class="pb-3 text-right">Reward</th>
                         </tr>
                     </thead>
-                    <tbody id="transaction-rows" class="text-xs font-mono text-slate-300 divide-y divide-slate-900/40">
+                    <tbody id="transaction-rows" class="text-slate-300 divide-y divide-slate-900/40">
                         <tr id="placeholder-row">
-                            <td colspan="4" class="py-6 text-center text-slate-500 italic tracking-wide">
-                                Awaiting dynamic ledger stream updates...
+                            <td colspan="4" class="py-6 text-center text-slate-500 italic">
+                                No blocks yet. Click START MINING.
                             </td>
                         </tr>
                     </tbody>
@@ -70,85 +93,209 @@
             </div>
         </div>
 
-        <!-- Community Onboarding Command Prompt Block -->
-        <div class="mt-6 bg-slate-950 border border-slate-900 rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-4 font-mono text-xs">
-            <span class="text-slate-500 font-sans font-medium"># Run an Instant Mining Node:</span>
-            <div class="bg-slate-900/80 border border-slate-800 px-4 py-2 rounded-lg text-emerald-400 font-bold select-all cursor-pointer w-full sm:w-auto text-center sm:text-left">
-                curl -sSf https://vortcoin.org | bash
-            </div>
+        <!-- Manual Claim Info -->
+        <div class="mt-6 bg-slate-950 border border-slate-900 rounded-xl p-4 text-xs">
+            <p class="text-slate-400">
+                <strong class="text-emerald-400">Note:</strong>
+                Your rewards are credited to the main chain immediately upon each share.
+                If you mined on a <em>previous</em> local-only node, contact the team
+                with your <code class="text-emerald-400">export-signed-snapshot</code> proof to migrate rewards.
+            </p>
         </div>
-
     </main>
 
-    <!-- Global Network Footer Ecosystem -->
-    <footer class="border-t border-slate-900 bg-slate-950 px-6 py-6 text-center text-xs font-mono text-slate-600">
-        <div class="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3">
-            <p>&copy; 2026 VORTCOIN Core Founders. All Rights Reserved.</p>
-            <p class="font-sans font-bold text-slate-500 tracking-wide">Max Supply: 36.9M VORT.</p>
-        </div>
+    <footer class="border-t border-slate-900 px-6 py-6 text-center text-xs font-mono text-slate-600">
+        <p>&copy; 2026 VORTCOIN Core Founders · Max Supply: 36.9M VORT</p>
     </footer>
 
-    <!-- Native Web3 RPC API Client Connection Engine -->
     <script>
-        async function fetchLiveBlockchainStats() {
-            const rpcUrl = "http://rpc.vortcoin.org/rpc"; 
+    const RPC_URL = "https://rpc.vortcoin.org/rpc";
 
+    // ─── State ─────────────────────────────────────────────────────
+    let miningActive = false;
+    let stats = { blocks: 0, rewards: 0 };
+    let currentWorker = null;
+
+    // ─── RPC helper ─────────────────────────────────────────────────
+    async function rpc(method, params = {}) {
+        const res = await fetch(RPC_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ jsonrpc: "2.0", method, params, id: Date.now() })
+        });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const data = await res.json();
+        if (data.error) throw new Error(data.error.message);
+        return data.result;
+    }
+
+    // ─── PoW (SHA-256 leading zero count) ──────────────────────────
+    async function leadingZeros(challenge, nonce) {
+        const text = challenge + nonce.toString();
+        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+        const bytes = new Uint8Array(buf);
+        let zeros = 0;
+        for (const b of bytes) {
+            if (b === 0) { zeros += 8; }
+            else { zeros += Math.clz32(b) - 24; break; }
+        }
+        return zeros;
+    }
+
+    async function solvePoW(challenge, difficulty) {
+        let nonce = 0;
+        while (miningActive) {
+            const zeros = await leadingZeros(challenge, nonce);
+            if (zeros >= difficulty) return nonce;
+            nonce++;
+            if (nonce % 5000 === 0) await new Promise(r => setTimeout(r, 0));
+        }
+        return null;
+    }
+
+    // ─── Mining loop ───────────────────────────────────────────────
+    async function miningLoop() {
+        while (miningActive) {
             try {
-                const response = await fetch(rpcUrl, {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ jsonrpc: "2.0", method: "get_status", id: 369 })
+                setStatus("Requesting challenge...", "amber");
+
+                const ch = await rpc("get_mining_challenge");
+                setStatus(`Solving PoW (diff ${ch.difficulty})...`, "amber");
+
+                const nonce = await solvePoW(ch.challenge, ch.difficulty);
+                if (nonce === null || !miningActive) break;
+
+                setStatus("Submitting share...", "amber");
+                const result = await rpc("submit_web_share", {
+                    worker_wallet: currentWorker,
+                    challenge: ch.challenge,
+                    nonce: nonce
                 });
 
-                if (response.ok) {
-                    const data = await response.json();
-                    
-                    // FIXED: Properly wraps the string using template literals (backticks) for dynamic matrix binding
-                    document.getElementById("rpc-status").innerText = `CONNECTED (${data.result.network.toUpperCase()})`;
-                    document.getElementById("rpc-status").className = "text-2xl font-black text-emerald-400 font-mono tracking-wide";
+                stats.blocks++;
+                stats.rewards += result.block_reward_allocated || 0;
+                updateStats();
+                addLedgerRow(result, currentWorker);
+                setStatus("MINING", "emerald");
 
-                    // FIXED: Shifted the ledger rows logic inside the valid data block variables scope
-                    if (data.result) {
-                        const tableBody = document.getElementById("transaction-rows");
-                        
-                        // Flushes the initial layout loading placeholder once data stream is received
-                        const placeholder = document.getElementById("placeholder-row");
-                        if (placeholder) placeholder.remove();
+                // Refresh network
+                try {
+                    const net = await rpc("get_status");
+                    document.getElementById("net-height").innerText = `#${net.current_block_height}`;
+                } catch (_) {}
 
-                        const newRow = document.createElement("tr");
-                        newRow.className = "hover:bg-slate-800/20 transition-colors";
-                        newRow.innerHTML = `
-                            <td class="py-3.5 font-bold text-emerald-400">#${Math.floor(Math.random() * 100) + 36900}</td>
-                            <td class="py-3.5 text-slate-400">PoAV Diff: Elastic Velocity Enabled</td>
-                            <td class="py-3.5 text-amber-500/90">36.9% Gas Burned</td>
-                            <td class="py-3.5 text-right text-emerald-500 font-black">+10.0 VORT</td>
-                        `;
-                        
-                        // Buffer threshold management: Limits UI list length to top 5 logs to optimize RAM rendering
-                        if (tableBody.children.length >= 5) {
-                            tableBody.removeChild(tableBody.lastChild);
-                        }
-                        tableBody.insertBefore(newRow, tableBody.firstChild);
-                    }
-                } else {
-                    // Fallback interceptor if network target responds with non-OK HTTP status codes
-                    throw new Error("Target cloud node server returned non-OK status code");
-                }
-
-            } catch (error) {
-                console.error("CRITICAL: Failed to stream metrics from VORTCOIN L1 Node:", error);
-                const statusElement = document.getElementById("rpc-status");
-                if (statusElement) {
-                    statusElement.innerText = "OFFLINE / MAINTENANCE";
-                    statusElement.className = "text-2xl font-black text-rose-500 font-mono tracking-wide";
-                }
+                await new Promise(r => setTimeout(r, 2000));
+            } catch (e) {
+                console.error("Mining error:", e);
+                setStatus(`Error: ${e.message}`, "rose");
+                await new Promise(r => setTimeout(r, 10000));
             }
         }
+    }
 
-        // Initialize state engine query loops immediately on DOM system mount
-        fetchLiveBlockchainStats();
-        // Automatically poll the cloud node ledger registry state every 5 seconds (5000ms cadence)
-        setInterval(fetchLiveBlockchainStats, 5000);
+    // ─── UI ─────────────────────────────────────────────────────────
+    function setStatus(msg, color) {
+        const el = document.getElementById("rpc-status");
+        el.innerText = msg.toUpperCase();
+        const map = {
+            emerald: "text-2xl font-black text-emerald-400 font-mono tracking-wide",
+            amber: "text-2xl font-black text-amber-500 font-mono tracking-wide",
+            rose: "text-2xl font-black text-rose-500 font-mono tracking-wide",
+        };
+        el.className = map[color] || map.amber;
+    }
+
+    function updateStats() {
+        document.getElementById("stats-blocks").innerText = stats.blocks;
+        document.getElementById("stats-rewards").innerText = stats.rewards.toFixed(4);
+    }
+
+    function addLedgerRow(result, wallet) {
+        const tbody = document.getElementById("transaction-rows");
+        const ph = document.getElementById("placeholder-row");
+        if (ph) ph.remove();
+
+        const tr = document.createElement("tr");
+        tr.className = "hover:bg-slate-800/20 transition-colors";
+        tr.innerHTML = `
+            <td class="py-3.5 font-bold text-emerald-400">#${result.block_height}</td>
+            <td class="py-3.5 text-slate-400 text-[10px]">${wallet.slice(0,14)}…</td>
+            <td class="py-3.5 text-emerald-500">✓ Accepted</td>
+            <td class="py-3.5 text-right text-emerald-500 font-black">+${result.block_reward_allocated.toFixed(4)} VORT</td>
+        `;
+        if (tbody.children.length >= 10) tbody.removeChild(tbody.lastChild);
+        tbody.insertBefore(tr, tbody.firstChild);
+    }
+
+    // ─── Display Label  ──────────────────────────────────────────────────
+    async function fetchAccount(address) {
+    const result = await rpc("get_account_details", { address });
+    
+    let displayName = result.label || "Unnamed Wallet";
+    let badge = "";
+    
+    if (result.is_system_address) {
+        badge = `<span class="text-[10px] bg-slate-700 px-2 py-0.5 rounded">SYSTEM</span>`;
+    }
+    
+    return {
+        name: displayName,
+        badge,
+        balance: result.balance_vort,
+        address: result.address
+    };
+}
+
+    // ─── Bootstrap ──────────────────────────────────────────────────
+    document.addEventListener("DOMContentLoaded", () => {
+        const input = document.getElementById("wallet-input");
+        const startBtn = document.getElementById("btn-start");
+        const stopBtn = document.getElementById("btn-stop");
+
+        // Restore saved wallet
+        const saved = localStorage.getItem("vort_wallet");
+        if (saved) input.value = saved;
+
+        startBtn.onclick = async () => {
+            const addr = input.value.trim();
+            if (!addr || !addr.startsWith("vort_")) {
+                alert("Enter a valid wallet address starting with vort_");
+                return;
+            }
+            localStorage.setItem("vort_wallet", addr);
+            currentWorker = addr;
+
+            // Health check
+            try {
+                await rpc("get_status");
+            } catch (e) {
+                alert(`Cannot reach RPC: ${e.message}`);
+                return;
+            }
+
+            miningActive = true;
+            startBtn.disabled = true;
+            startBtn.classList.add("opacity-50");
+            stopBtn.disabled = false;
+            stopBtn.classList.remove("opacity-50");
+            miningLoop();
+        };
+
+        stopBtn.onclick = () => {
+            miningActive = false;
+            startBtn.disabled = false;
+            startBtn.classList.remove("opacity-50");
+            stopBtn.disabled = true;
+            stopBtn.classList.add("opacity-50");
+            setStatus("STOPPED", "amber");
+        };
+
+        // Initial network height
+        rpc("get_status").then(net => {
+            document.getElementById("net-height").innerText = `#${net.current_block_height}`;
+            setStatus("Ready", "amber");
+        }).catch(() => setStatus("RPC Offline", "rose"));
+    });
     </script>
 </body>
 </html>

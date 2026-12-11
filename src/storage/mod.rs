@@ -1,9 +1,20 @@
-use sled::{Db, IVec};
-use serde::{Serialize, Deserialize};
+use sled::Db;
+use serde::Serialize;
 use std::collections::HashMap;
 use crate::models::Account;
 
-#[derive(Clone)] 
+/// Prefix untuk semua account (wajib konsisten dengan scan_prefix)
+const ACC_PREFIX: &str = "acc_";
+/// Prefix untuk block records
+const BLK_PREFIX: &str = "blk_";
+/// Prefix untuk challenge (anti-replay)
+const CHALLENGE_PREFIX: &str = "challenge_";
+/// Prefix untuk claim proof (idempotency)
+const CLAIM_PREFIX: &str = "claim_";
+/// Prefix untuk admin manual credit
+const ADMIN_CREDIT_PREFIX: &str = "admin_credit_";
+
+#[derive(Clone)]
 pub struct VortcoinStorage {
     pub db: Db,
 }
@@ -13,47 +24,70 @@ impl VortcoinStorage {
         match sled::open(path) {
             Ok(database) => VortcoinStorage { db: database },
             Err(_e) => {
-                println!("====================================================");
-                println!("[VORTCOIN LEDGER NOTICE] DATABASE IS CURRENTLY IN USE!");
-                println!("====================================================");
-                println!("Message: Your PoAV node is active in another process/terminal");
-                println!("and lock the local Sled database folder.");
-                println!("\nSOLUTION FOR CHECKING THE BALANCE WITHOUT SHUTTING DOWN THE NODE:");
-                println!("Use an HTTP RPC query to the running node:");
-                println!("-> curl -s -X POST http://localhost:8545/rpc -H \"Content-Type: application/json\" -d '{{\"jsonrpc\":\"2.0\",\"method\":\"get_account_details\",\"params\":{{\"address\":\"YOUR_WALLET\"}},\"id\":1}}'");
-                println!("====================================================");
-                std::process::exit(0); 
+                eprintln!("====================================================");
+                eprintln!("[VORTCOIN LEDGER] DATABASE LOCKED");
+                eprintln!("====================================================");
+                eprintln!("Your PoAV node is already running in another process.");
+                eprintln!("To query the running node without stopping it, use:");
+                eprintln!("  curl -s -X POST http://localhost:8545/rpc \\");
+                eprintln!("    -H \"Content-Type: application/json\" \\");
+                eprintln!("    -d '{{\"jsonrpc\":\"2.0\",\"method\":\"get_account_details\",\"params\":{{\"address\":\"YOUR_WALLET\"}},\"id\":1}}'");
+                eprintln!("====================================================");
+                std::process::exit(1);
             }
         }
     }
 
-    /// Save account data to Sled DB
-    pub fn save_account<T: Serialize>(&self, address: &str, account_data: &T) -> Result<(), &'static str> {
-        let serialized = serde_json::to_vec(account_data)
-            .map_err(|_| "Failed to serialize account data")?;
-        self.db.insert(address.as_bytes(), serialized)
-            .map_err(|_| "Failed to write to disk")?;
-        self.db.flush().map_err(|_| "Failed to flush on disk")?;
+    // ─────────────────────────────────────────────────────────────
+    // KEY HELPERS
+    // ─────────────────────────────────────────────────────────────
+
+    fn account_key(address: &str) -> Vec<u8> {
+        format!("{}{}", ACC_PREFIX, address).into_bytes()
+    }
+
+    pub fn block_key(height: u64) -> Vec<u8> {
+        format!("{}{:020}", BLK_PREFIX, height).into_bytes()
+    }
+
+    pub fn challenge_key(challenge: &str) -> Vec<u8> {
+        format!("{}{}", CHALLENGE_PREFIX, challenge).into_bytes()
+    }
+
+    pub fn claim_key(address: &str) -> Vec<u8> {
+        format!("{}{}", CLAIM_PREFIX, address).into_bytes()
+    }
+
+    pub fn admin_credit_key(txid: &str) -> Vec<u8> {
+        format!("{}{}", ADMIN_CREDIT_PREFIX, txid).into_bytes()
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // ACCOUNT OPERATIONS
+    // ─────────────────────────────────────────────────────────────
+
+    pub fn save_account<T: Serialize>(&self, address: &str, account: &T) -> Result<(), &'static str> {
+        let serialized = serde_json::to_vec(account)
+            .map_err(|_| "Failed to serialize account")?;
+        self.db.insert(Self::account_key(address), serialized)
+            .map_err(|_| "Failed to write account to disk")?;
+        self.db.flush().map_err(|_| "Failed to flush account")?;
         Ok(())
     }
 
-    /// Retrieve raw account data from Sled DB
     pub fn get_account(&self, address: &str) -> Option<Vec<u8>> {
-        match self.db.get(address.as_bytes()) {
-            Ok(Some(ivec)) => Some(ivec.to_vec()),
-            _ => None,
-        }
+        self.db.get(Self::account_key(address))
+            .ok()
+            .flatten()
+            .map(|v| v.to_vec())
     }
 
-    ///Retrieve the Account struct or create a new one if the address does not yet exist in the ledger (Initial Balance: 0)
     pub fn get_or_create_account(&self, address: &str) -> Account {
         if let Some(bytes) = self.get_account(address) {
             if let Ok(acc) = serde_json::from_slice::<Account>(&bytes) {
                 return acc;
             }
         }
-        
-        // New account, if not already in Sled DB
         Account {
             address: address.to_string(),
             balance: 0,
@@ -62,17 +96,16 @@ impl VortcoinStorage {
         }
     }
 
-    // =================================================================================
-    // Automatically calculating the total circulation across all wallets in the SLED DB
-    // =================================================================================
+    // ─────────────────────────────────────────────────────────────
+    // CIRCULATING SUPPLY (from real accounts)
+    // ─────────────────────────────────────────────────────────────
 
-    pub fn calculate_dynamic_circulating_supply(db: &sled::Db) -> (u128, f64, u64) {
+    pub fn calculate_dynamic_circulating_supply(&self) -> (u128, f64, u64) {
         let mut total_nano: u128 = 0;
         let mut account_count: u64 = 0;
 
-        // Scan all stored account records with the prefix "acc_"
-        for item in db.scan_prefix(b"acc_") {
-            if let Ok((_key, val)) = item {
+        for item in self.db.scan_prefix(ACC_PREFIX.as_bytes()) {
+            if let Ok((_, val)) = item {
                 if let Ok(account) = serde_json::from_slice::<Account>(&val) {
                     total_nano = total_nano.saturating_add(account.balance as u128);
                     account_count += 1;
@@ -84,7 +117,32 @@ impl VortcoinStorage {
         (total_nano, total_vort, account_count)
     }
 
-    /// Account balance credit (used by PoAV Mining Reward)
+    // ─────────────────────────────────────────────────────────────
+    // U64 COUNTER HELPERS (for chain state)
+    // ─────────────────────────────────────────────────────────────
+
+    pub fn read_u64(&self, key: &str) -> u64 {
+        match self.db.get(key.as_bytes()) {
+            Ok(Some(bytes)) if bytes.len() >= 8 => {
+                let mut arr = [0u8; 8];
+                arr.copy_from_slice(&bytes[..8]);
+                u64::from_be_bytes(arr)
+            },
+            _ => 0,
+        }
+    }
+
+    pub fn write_u64(&self, key: &str, val: u64) -> Result<(), &'static str> {
+        self.db.insert(key.as_bytes(), &val.to_be_bytes())
+            .map_err(|_| "Failed to write counter")?;
+        self.db.flush().map_err(|_| "Failed to flush counter")?;
+        Ok(())
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // BALANCE OPERATIONS
+    // ─────────────────────────────────────────────────────────────
+
     pub fn credit_balance(&self, address: &str, amount_nano: u64) -> Result<u64, &'static str> {
         let mut account = self.get_or_create_account(address);
         account.balance = account.balance.saturating_add(amount_nano);
@@ -92,38 +150,77 @@ impl VortcoinStorage {
         Ok(account.balance)
     }
 
-    /// Balance transfer between accounts (used by broadcast_transaction)
     pub fn transfer_balance(
-        &self, 
-        from_address: &str, 
-        to_address: &str, 
-        amount_nano: u64, 
-        gas_fee_nano: u64
+        &self,
+        from: &str,
+        to: &str,
+        amount_nano: u64,
+        gas_fee_nano: u64,
     ) -> Result<(u64, u64), String> {
         let total_deduction = amount_nano.checked_add(gas_fee_nano)
-            .ok_or_else(|| "Overflow calculating total transfer deduction".to_string())?;
+            .ok_or_else(|| "Overflow calculating deduction".to_string())?;
 
-        let mut sender = self.get_or_create_account(from_address);
-        
+        let mut sender = self.get_or_create_account(from);
         if sender.balance < total_deduction {
             return Err(format!(
-                "Insufficient balance. Required: {} nanoVORT (including gas), Available: {} nanoVORT", 
+                "Insufficient balance. Required: {} nano, Available: {} nano",
                 total_deduction, sender.balance
             ));
         }
 
-        let mut receiver = self.get_or_create_account(to_address);
-
-        // Deduct the sender's balance
+        let mut receiver = self.get_or_create_account(to);
         sender.balance -= total_deduction;
-        // Top up recipient's balance (gas fee burned)
         receiver.balance = receiver.balance.saturating_add(amount_nano);
 
-        self.save_account(from_address, &sender)
-            .map_err(|e| format!("Failed to update sender: {}", e))?;
-        self.save_account(to_address, &receiver)
-            .map_err(|e| format!("Failed to update receiver: {}", e))?;
+        self.save_account(from, &sender).map_err(|e| e.to_string())?;
+        self.save_account(to, &receiver).map_err(|e| e.to_string())?;
 
         Ok((sender.balance, receiver.balance))
+    }
+
+    // ─────────────────────────────────────────────────────────────
+    // MIGRATION — rekey old prefixless accounts to acc_
+    // ─────────────────────────────────────────────────────────────
+
+    pub fn migrate_prefixes(&self) -> (u64, u64) {
+        println!("[MIGRATE] Scanning for prefixless account keys...");
+
+        let mut to_migrate: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = Vec::new();
+        let system_prefixes = [
+            "acc_", "blk_", "challenge_", "claim_", "admin_credit_",
+            "chain_", "system_", "network_", "vort_",
+        ];
+
+        for item in self.db.iter() {
+            if let Ok((k, v)) = item {
+                let key_str = String::from_utf8_lossy(&k);
+                let is_system = system_prefixes.iter().any(|p| key_str.starts_with(p));
+                if is_system { continue; }
+
+                // Consider it an old account if it looks like a vort_q_ address or valid JSON Account
+                let looks_like_address = key_str.starts_with("vort_") || key_str.starts_with("vortcoin_");
+                let looks_like_account = serde_json::from_slice::<Account>(&v).is_ok();
+
+                if looks_like_address || looks_like_account {
+                    let new_key = format!("{}{}", ACC_PREFIX, key_str);
+                    to_migrate.push((new_key.into_bytes(), k.to_vec(), v.to_vec()));
+                }
+            }
+        }
+
+        let mut migrated = 0u64;
+        let mut errors = 0u64;
+        for (new_key, old_key, val) in to_migrate {
+            match self.db.insert(&new_key, val) {
+                Ok(_) => {
+                    let _ = self.db.remove(&old_key);
+                    migrated += 1;
+                },
+                Err(_) => errors += 1,
+            }
+        }
+        let _ = self.db.flush();
+        println!("[MIGRATE] Done. {} accounts migrated, {} errors.", migrated, errors);
+        (migrated, errors)
     }
 }

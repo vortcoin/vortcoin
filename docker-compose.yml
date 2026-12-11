@@ -1,0 +1,13 @@
+version: '3.8'
+services:
+  vortcoin-node:
+    build: .
+    container_name: vortcoin-anchor
+    restart: unless-stopped
+    ports:
+      - "3690:3690/tcp"
+      - "3690:3690/udp"
+      - "8545:8545"
+    volumes:
+      - ./vortcoin_ledger_db:/app/vortcoin_ledger_db # Persist DB
+    command: node-start --miner-address <YOUR_WALLET>

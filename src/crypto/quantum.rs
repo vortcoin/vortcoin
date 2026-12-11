@@ -1,6 +1,4 @@
 use sha2::{Sha256, Digest};
-use rand::rngs::OsRng;
-use rand::RngCore;
 
 pub const SIGNATURE_ELEMENTS: usize = 256;
 

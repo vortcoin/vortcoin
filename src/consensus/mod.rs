@@ -1,4 +1,3 @@
-pub mod price_discovery;
-pub mod poav;
 pub mod genesis;
-
+pub mod poav;
+pub mod price_discovery;

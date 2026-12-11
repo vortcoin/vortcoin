@@ -1,0 +1,376 @@
+#!/bin/bash
+# =========================================================================
+# VORTCOIN NETWORK - AUTOMATED ZERO-DOWNTIME NODE UPDATER
+# Purpose: Pull latest patches, re-compile, safe restart
+# Features:
+#   - Auto-detect existing miner address from systemd service
+#   - Auto-detect existing mode (LOCAL vs REMOTE)
+#   - Optional wallet change
+#   - Optional remote URL change
+#   - Health verification before & after
+#   - Rollback on failure
+# Location: Run from repo root on VPS
+# =========================================================================
+
+set -e
+
+ACTUAL_USER=${SUDO_USER:-$USER}
+ACTUAL_HOME=$(eval echo ~$ACTUAL_USER)
+PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SERVICE_FILE="/etc/systemd/system/vortcoin-node.service"
+BINARY_RELEASE="$PROJECT_DIR/target/release/vortcoin-cli"
+DEFAULT_REMOTE="https://rpc.vortcoin.org"
+
+clear
+echo "================================================================="
+echo "VORTCOIN L1 CORE - NODE UPDATER (ZERO-DOWNTIME)"
+echo "================================================================="
+echo ""
+
+# =========================================================================
+# PRE-FLIGHT CHECKS
+# =========================================================================
+echo "[PRE-FLIGHT] Checking environment..."
+
+if [ ! -f "$PROJECT_DIR/Cargo.toml" ]; then
+    echo "  ✗ Cargo.toml not found in $PROJECT_DIR"
+    echo "    Run this script from the repo root."
+    exit 1
+fi
+
+if [ ! -f "$SERVICE_FILE" ]; then
+    echo "  ✗ Service file not found: $SERVICE_FILE"
+    echo "    Run vortcoin-node.sh first to install the node."
+    exit 1
+fi
+
+echo "  ✓ Repo root: $PROJECT_DIR"
+echo "  ✓ Service file: $SERVICE_FILE"
+
+# =========================================================================
+# DETECT CURRENT CONFIG FROM SERVICE FILE
+# =========================================================================
+echo ""
+echo "[DETECT] Reading existing node configuration..."
+
+CURRENT_MINER=$(sudo grep -oP 'node-start.*--miner-address \K[a-zA-Z0-9_]+' "$SERVICE_FILE" 2>/dev/null || true)
+CURRENT_REMOTE=$(sudo grep -oP -- '--remote \K\S+' "$SERVICE_FILE" 2>/dev/null | head -1 || true)
+
+if [ -z "$CURRENT_MINER" ]; then
+    echo "  ✗ Cannot detect miner address in service file."
+    echo "    Service file content:"
+    sudo grep "ExecStart" "$SERVICE_FILE"
+    echo ""
+    read -rp "  Enter miner address manually (or Ctrl+C to abort): " CURRENT_MINER
+fi
+
+echo ""
+echo "  ┌─────────────────────────────────────────────────────┐"
+echo "  │ Current Configuration                               │"
+echo "  ├─────────────────────────────────────────────────────┤"
+printf "  │ Miner address : %-35s │\n" "${CURRENT_MINER:0:35}"
+if [ -n "$CURRENT_REMOTE" ]; then
+    printf "  │ Mode          : %-35s │\n" "REMOTE (synced to main chain)"
+    printf "  │ Anchor URL    : %-35s │\n" "${CURRENT_REMOTE:0:35}"
+else
+    printf "  │ Mode          : %-35s │\n" "LOCAL (isolated chain)"
+    printf "  │ Anchor URL    : %-35s │\n" "(none — canonical owner)"
+fi
+echo "  └─────────────────────────────────────────────────────┘"
+echo ""
+
+# =========================================================================
+# WALLET UPDATE PROMPT
+# =========================================================================
+echo "═══════════════════════════════════════════════════════════════════"
+echo "  WALLET CONFIGURATION"
+echo "═══════════════════════════════════════════════════════════════════"
+echo ""
+read -rp "  Keep current miner address? (Y/n): " KEEP_WALLET
+
+FINAL_MINER="$CURRENT_MINER"
+if [[ "$KEEP_WALLET" =~ ^[Nn]$ ]]; then
+    while [ -z "$FINAL_MINER" ] || [ "$FINAL_MINER" = "$CURRENT_MINER" ]; do
+        read -rp "  Enter NEW wallet address: " NEW_ADDR
+        NEW_ADDR=$(echo "$NEW_ADDR" | tr -d '[:space:]')
+
+        if [ "$NEW_ADDR" = "$CURRENT_MINER" ]; then
+            echo "  ✗ Same as current. Enter a different one."
+            FINAL_MINER=""
+            continue
+        fi
+
+        if [[ ! "$NEW_ADDR" =~ ^vort_q_[a-f0-9]{20,}$ ]]; then
+            echo "  ✗ Invalid format. Must match: vort_q_<hex>"
+            FINAL_MINER=""
+            continue
+        fi
+
+        if [ "$NEW_ADDR" = "vortcoin_q_pure_anchor_node_matrix_secure_lock" ]; then
+            echo "  ✗ RESERVED anchor vault. Use a different wallet."
+            FINAL_MINER=""
+            continue
+        fi
+
+        FINAL_MINER="$NEW_ADDR"
+    done
+    echo "  ✓ New wallet: $FINAL_MINER"
+else
+    echo "  ✓ Keeping wallet: $FINAL_MINER"
+fi
+
+# =========================================================================
+# MODE UPDATE PROMPT
+# =========================================================================
+echo ""
+echo "═══════════════════════════════════════════════════════════════════"
+echo "  MODE CONFIGURATION"
+echo "═══════════════════════════════════════════════════════════════════"
+echo ""
+if [ -n "$CURRENT_REMOTE" ]; then
+    echo "  Current mode: REMOTE → $CURRENT_REMOTE"
+    echo ""
+    echo "  Options:"
+    echo "    [1] Keep REMOTE (sync to main chain) ← recommended for retail"
+    echo "    [2] Change remote URL"
+    echo "    [3] Switch to LOCAL (isolated chain — NOT recommended for retail)"
+    read -rp "  Choice [1]: " MODE_CHOICE
+    MODE_CHOICE=${MODE_CHOICE:-1}
+
+    case "$MODE_CHOICE" in
+        1) FINAL_REMOTE="$CURRENT_REMOTE" ;;
+        2)
+            read -rp "  Enter new remote URL [$DEFAULT_REMOTE]: " NEW_URL
+            FINAL_REMOTE=${NEW_URL:-$DEFAULT_REMOTE}
+            ;;
+        3)
+            echo ""
+            echo "  ⚠️  WARNING: LOCAL mode means your reward will NOT sync to main chain."
+            read -rp "  Are you sure? Type 'YES' to confirm: " CONFIRM_LOCAL
+            if [ "$CONFIRM_LOCAL" != "YES" ]; then
+                echo "  Cancelled. Keeping REMOTE."
+                FINAL_REMOTE="$CURRENT_REMOTE"
+            else
+                FINAL_REMOTE=""
+            fi
+            ;;
+        *) FINAL_REMOTE="$CURRENT_REMOTE" ;;
+    esac
+else
+    echo "  Current mode: LOCAL (this node is the canonical chain owner)"
+    echo ""
+    echo "  Options:"
+    echo "    [1] Keep LOCAL ← for anchor operators"
+    echo "    [2] Switch to REMOTE (sync to another anchor)"
+    read -rp "  Choice [1]: " MODE_CHOICE
+    MODE_CHOICE=${MODE_CHOICE:-1}
+
+    case "$MODE_CHOICE" in
+        1) FINAL_REMOTE="" ;;
+        2)
+            read -rp "  Enter remote anchor URL [$DEFAULT_REMOTE]: " NEW_URL
+            FINAL_REMOTE=${NEW_URL:-$DEFAULT_REMOTE}
+            ;;
+        *) FINAL_REMOTE="" ;;
+    esac
+fi
+
+# =========================================================================
+# FINAL CONFIRMATION
+# =========================================================================
+echo ""
+echo "═══════════════════════════════════════════════════════════════════"
+echo "  FINAL CONFIGURATION"
+echo "═══════════════════════════════════════════════════════════════════"
+echo ""
+echo "  Miner address : $FINAL_MINER"
+if [ -n "$FINAL_REMOTE" ]; then
+    echo "  Mode          : REMOTE"
+    echo "  Anchor URL    : $FINAL_REMOTE"
+else
+    echo "  Mode          : LOCAL"
+    echo "  Anchor URL    : (none)"
+fi
+echo ""
+read -rp "  Proceed with update? (y/N): " PROCEED
+if [[ ! "$PROCEED" =~ ^[Yy]$ ]]; then
+    echo "  Aborted. No changes made."
+    exit 0
+fi
+
+# =========================================================================
+# PRE-UPDATE BACKUP
+# =========================================================================
+echo ""
+echo "[BACKUP] Creating rollback snapshot..."
+
+BACKUP_DIR="$ACTUAL_HOME/vortcoin_update_backup_$(date +%Y%m%d_%H%M%S)"
+mkdir -p "$BACKUP_DIR"
+
+# Backup service file
+sudo cp "$SERVICE_FILE" "$BACKUP_DIR/vortcoin-node.service.bak"
+
+# Backup DB (optional — could be large)
+DB_DIR="$PROJECT_DIR/vortcoin_ledger_db"
+if [ -d "$DB_DIR" ]; then
+    echo "  Compressing DB snapshot..."
+    tar czf "$BACKUP_DIR/ledger_db.tar.gz" -C "$PROJECT_DIR" "$(basename $DB_DIR)" 2>/dev/null || true
+fi
+
+echo "  ✓ Backup saved to: $BACKUP_DIR"
+
+# =========================================================================
+# STEP 1 — GIT PULL
+# =========================================================================
+echo ""
+echo "[STEP 1/5] Pulling latest code from GitHub..."
+
+cd "$PROJECT_DIR" || exit 1
+
+if ! sudo -u "$ACTUAL_USER" git pull --ff-only; then
+    echo "  ✗ Git pull failed. Check network or repo access."
+    echo "    Backup still available at: $BACKUP_DIR"
+    exit 1
+fi
+echo "  ✓ Code updated."
+
+# =========================================================================
+# STEP 2 — BUILD
+# =========================================================================
+echo ""
+echo "[STEP 2/5] Compiling release binary (3-10 min)..."
+
+if [ -f "$ACTUAL_HOME/.cargo/bin/cargo" ]; then
+    CARGO_CMD="$ACTUAL_HOME/.cargo/bin/cargo"
+elif command -v cargo &> /dev/null; then
+    CARGO_CMD="cargo"
+else
+    echo "  ✗ Rust compiler not found."
+    echo "    Restore from backup: $BACKUP_DIR"
+    exit 1
+fi
+
+if ! sudo -u "$ACTUAL_USER" "$CARGO_CMD" build --release; then
+    echo "  ✗ Compilation failed."
+    echo "    No changes made to running service."
+    echo "    Backup available at: $BACKUP_DIR"
+    exit 1
+fi
+
+if [ ! -f "$BINARY_RELEASE" ]; then
+    echo "  ✗ Binary not found after build: $BINARY_RELEASE"
+    exit 1
+fi
+echo "  ✓ Build complete."
+
+# =========================================================================
+# STEP 3 — REGENERATE SERVICE FILE
+# =========================================================================
+echo ""
+echo "[STEP 3/5] Regenerating systemd service file..."
+
+EXEC_START="$BINARY_RELEASE node-start --miner-address $FINAL_MINER"
+if [ -n "$FINAL_REMOTE" ]; then
+    EXEC_START="$EXEC_START --remote $FINAL_REMOTE"
+fi
+
+sudo tee "$SERVICE_FILE" > /dev/null << EOF
+[Unit]
+Description=VORTCOIN Network PoAV Validator Node
+After=network.target
+
+[Service]
+Type=simple
+User=$ACTUAL_USER
+WorkingDirectory=$PROJECT_DIR
+ExecStart=$EXEC_START
+Restart=always
+RestartSec=10
+StandardOutput=journal
+StandardError=journal
+Environment="PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$ACTUAL_HOME/.cargo/bin"
+
+[Install]
+WantedBy=multi-user.target
+EOF
+
+sudo systemctl daemon-reload
+echo "  ✓ Service file updated."
+echo "    ExecStart: $EXEC_START"
+
+# =========================================================================
+# STEP 4 — RESTART SERVICE
+# =========================================================================
+echo ""
+echo "[STEP 4/5] Restarting service (downtime ~2s)..."
+
+sudo systemctl stop vortcoin-node.service
+sleep 1
+sudo systemctl start vortcoin-node.service
+echo "  ✓ Service restarted."
+
+# =========================================================================
+# STEP 5 — HEALTH CHECK
+# =========================================================================
+echo ""
+echo "[STEP 5/5] Verifying service health..."
+
+sleep 5
+
+if ! sudo systemctl is-active --quiet vortcoin-node.service; then
+    echo ""
+    echo "  ✗ SERVICE FAILED TO START!"
+    echo ""
+    echo "  Recent logs:"
+    echo "  ─────────────────────────────────────────────"
+    sudo journalctl -u vortcoin-node.service -n 30 --no-pager
+    echo "  ─────────────────────────────────────────────"
+    echo ""
+    echo "  ROLLBACK INSTRUCTIONS:"
+    echo "    1. Restore service file:"
+    echo "         sudo cp $BACKUP_DIR/vortcoin-node.service.bak $SERVICE_FILE"
+    echo "    2. Reload: sudo systemctl daemon-reload"
+    echo "    3. Restart: sudo systemctl restart vortcoin-node.service"
+    echo "    4. Check:  sudo journalctl -u vortcoin-node.service -f"
+    echo ""
+    echo "  Backup directory: $BACKUP_DIR"
+    exit 1
+fi
+
+echo ""
+echo "═══════════════════════════════════════════════════════════════════"
+echo "  UPDATE COMPLETE"
+echo "═══════════════════════════════════════════════════════════════════"
+echo ""
+echo "  Miner address : $FINAL_MINER"
+if [ -n "$FINAL_REMOTE" ]; then
+    echo "  Mode          : REMOTE → $FINAL_REMOTE"
+else
+    echo "  Mode          : LOCAL"
+fi
+echo "  Backup        : $BACKUP_DIR"
+echo "  Service       : $(sudo systemctl is-active vortcoin-node.service)"
+echo ""
+
+# Quick RPC health check (if REMOTE and local RPC not running, skip)
+if [ -n "$FINAL_REMOTE" ]; then
+    echo "  Remote anchor health:"
+    if curl -s --max-time 5 -X POST "$FINAL_REMOTE/rpc" \
+        -H "Content-Type: application/json" \
+        -d '{"jsonrpc":"2.0","method":"get_status","id":1}' \
+        | grep -q '"result"'; then
+        echo "    ✓ $FINAL_REMOTE is reachable"
+    else
+        echo "    ⚠️  Cannot reach $FINAL_REMOTE (check network/firewall)"
+    fi
+fi
+
+echo ""
+echo "  Recent log:"
+echo "  ─────────────────────────────────────────────"
+sudo journalctl -u vortcoin-node.service -n 15 --no-pager
+echo "  ─────────────────────────────────────────────"
+echo ""
+echo "  Monitor live: sudo journalctl -u vortcoin-node.service -f"
+echo ""
+echo "═══════════════════════════════════════════════════════════════════"
